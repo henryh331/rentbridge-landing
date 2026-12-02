@@ -9,6 +9,7 @@ Run as a loop every N seconds:          python lead_sync.py --loop 120
 Parse only, no network calls:           python lead_sync.py --dry-run
 """
 import argparse
+import datetime
 import email
 import imaplib
 import json
@@ -45,6 +46,9 @@ GMAIL_APP_PASSWORD = cfg("GMAIL_APP_PASSWORD")
 MAILBOX = cfg("GMAIL_MAILBOX", "INBOX")
 # Which emails count as leads. Matches the sender address of the notifications.
 SENDER_FILTER = cfg("SENDER_FILTER", "noreply-experthub.com")
+# Safety: only look at emails newer than this many days, so a first run never
+# bulk-posts an old backlog of unread leads.
+MAX_AGE_DAYS = int(cfg("MAX_AGE_DAYS", "2"))
 STATE_FILE = Path(cfg("STATE_FILE", Path(__file__).with_name("processed_leads.json")))
 
 
@@ -213,7 +217,8 @@ def process_inbox(dry_run=False):
     try:
         imap.select(MAILBOX)
         # Only unread mail from the lead-notification sender.
-        status, data = imap.search(None, "UNSEEN", "FROM", f'"{SENDER_FILTER}"')
+        since = (datetime.date.today() - datetime.timedelta(days=MAX_AGE_DAYS)).strftime("%d-%b-%Y")
+        status, data = imap.search(None, "UNSEEN", "SINCE", since, "FROM", f'"{SENDER_FILTER}"')
         uids = data[0].split() if status == "OK" else []
         log.info("%d unread candidate email(s)", len(uids))
         for uid in uids:
