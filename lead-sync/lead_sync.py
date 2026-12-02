@@ -49,60 +49,41 @@ STATE_FILE = Path(cfg("STATE_FILE", Path(__file__).with_name("processed_leads.js
 
 
 # ----------------------------------------------------------------- parsing
-class _TableParser(HTMLParser):
-    """Flattens an HTML email into text lines and table rows."""
+BLOCK_TAGS = {"p", "div", "br", "tr", "td", "th", "table", "h1", "h2", "h3", "li"}
+
+
+class _TextLines(HTMLParser):
+    """Flattens HTML to text lines, breaking at every block/table boundary.
+
+    The notification nests tables and puts details in <p> inside <td>, so we
+    ignore table structure and rely on line order instead.
+    """
 
     def __init__(self):
         super().__init__()
-        self.rows = []      # list[list[str]] for every <tr>
-        self.lines = []     # plain text blocks outside tables
-        self._row = None
-        self._cell = None
-        self._text = []
-        self._skip = 0
-        self._in_table = 0
+        self.lines, self._buf, self._skip = [], [], 0
+
+    def _flush(self):
+        text = _clean("".join(self._buf))
+        if text:
+            self.lines.append(text)
+        self._buf = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
+        if tag in ("script", "style", "title"):
             self._skip += 1
-        elif tag == "table":
-            self._in_table += 1
-        elif tag == "tr":
-            self._row = []
-        elif tag in ("td", "th"):
-            self._cell = []
-        elif tag == "br" and self._cell is not None:
-            self._cell.append(" ")
+        if tag in BLOCK_TAGS:
+            self._flush()
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style"):
+        if tag in ("script", "style", "title"):
             self._skip = max(0, self._skip - 1)
-        elif tag in ("td", "th") and self._cell is not None:
-            if self._row is not None:
-                self._row.append(_clean("".join(self._cell)))
-            self._cell = None
-        elif tag == "tr" and self._row is not None:
-            if any(self._row):
-                self.rows.append(self._row)
-            self._row = None
-        elif tag == "table":
-            self._in_table = max(0, self._in_table - 1)
-        elif tag in ("p", "div", "br") and not self._in_table:
+        if tag in BLOCK_TAGS:
             self._flush()
 
     def handle_data(self, data):
-        if self._skip:
-            return
-        if self._cell is not None:
-            self._cell.append(data)
-        elif not self._in_table:
-            self._text.append(data)
-
-    def _flush(self):
-        text = _clean("".join(self._text))
-        if text:
-            self.lines.append(text)
-        self._text = []
+        if not self._skip:
+            self._buf.append(data)
 
     def close(self):
         super().close()
@@ -125,44 +106,43 @@ def normalize_phone(raw):
 
 def parse_lead(html):
     """Extract a lead dict from the notification HTML, or None if not a lead."""
-    p = _TableParser()
+    p = _TextLines()
     p.feed(html)
     p.close()
+    lines = p.lines
 
-    # Key/value rows from the "Question | Answer" tables.
-    kv = {}
-    description = ""
-    for i, row in enumerate(p.rows):
-        if len(row) >= 2 and row[0].lower() != "question":
-            kv[row[0].lower()] = row[1]
-        elif len(row) == 1 and row[0].lower() == "case description" and i + 1 < len(p.rows):
-            description = p.rows[i + 1][0]
+    def after(label):
+        """Value on the line following an exact `label` line (Question/Answer tables)."""
+        for i, line in enumerate(lines[:-1]):
+            if line.lower() == label.lower():
+                return lines[i + 1]
+        return ""
 
-    # "Label: value" lines from the Case Details block.
-    details = {}
-    for line in p.lines:
-        m = re.match(r"^(Case Lead ID|Time Entered|Website Entered On|Practice Area|Location):\s*(.+)$", line, re.I)
-        if m:
-            details[m.group(1).lower()] = m.group(2).strip()
+    def inline(label):
+        """Value from a 'Label: value' line."""
+        for line in lines:
+            m = re.match(rf"^{re.escape(label)}:\s*(.+)$", line, re.I)
+            if m:
+                return m.group(1).strip()
+        return ""
 
-    first, last = kv.get("first name", ""), kv.get("last name", "")
-    email_addr = kv.get("email", "")
-    phone = kv.get("phone", "")
+    first, last = after("First Name"), after("Last Name")
+    email_addr, phone = after("Email"), after("Phone")
     if not (first or last) or not (email_addr or phone):
         return None
 
-    summary_keys = ("status of the claim", "when did the incident occur?", "primary injury", "cause of injury")
+    summary_labels = ("Status of the Claim", "When Did the Incident Occur?", "Primary Injury", "Cause of Injury")
     return {
-        "lead_id": details.get("case lead id", ""),
+        "lead_id": inline("Case Lead ID"),
         "name": f"{first} {last}".strip(),
         "email": email_addr.lower(),
         "phone": normalize_phone(phone),
-        "practice_area": details.get("practice area", ""),
-        "location": details.get("location", ""),
-        "website": details.get("website entered on", ""),
-        "time_entered": details.get("time entered", ""),
-        "case_summary": {k: kv[k] for k in summary_keys if k in kv},
-        "description": description,
+        "practice_area": inline("Practice Area"),
+        "location": inline("Location"),
+        "website": inline("Website Entered On"),
+        "time_entered": inline("Time Entered"),
+        "case_summary": {l.lower(): after(l) for l in summary_labels if after(l)},
+        "description": after("Case Description"),
     }
 
 
