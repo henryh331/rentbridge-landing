@@ -16,7 +16,7 @@ and are retried on the next run.
 Tests: `python tests/test_parse.py`
 
 ## Email outreach (car-accident leads)
-After a Legal Brand Marketing / Injury Lead Gen lead is posted, it is enrolled in a 3-email
+After a lead is posted (Avvo -> workers comp sequence; Legal Brand Marketing / Injury Lead Gen -> car accident sequence), it is enrolled in a 3-email
 sequence (`outreach.py`): immediately, day 4, and day 7. `OUTREACH_MODE` controls sending:
 `dry-run` (default, logs only), `test` (everything goes to `OUTREACH_TEST_TO`), `live` (to the lead).
 Mail goes out over Gmail SMTP with the same app password. Tests: `python tests/test_outreach.py`.

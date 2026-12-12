@@ -1,6 +1,6 @@
 """Automated email outreach for car-accident leads.
 
-Each enrolled lead gets three emails: immediate, day 4, and day 7 (1 week).
+Each enrolled lead gets three emails from one of two sequences (car accident / workers comp): immediate, day 4, and day 7 (1 week).
 Standard library only; mail is sent over Gmail SMTP with the same app password
 the inbox poller uses.
 
@@ -36,35 +36,52 @@ def state_path():
 # ------------------------------------------------------------- templates
 GREETING = "Hi {first_name},"
 
-BODIES = {
-    "immediate": (
-        "We’re reaching out to you in regards to the inquiry you did online through one of our "
-        "websites about a car accident injury you sustained recently. If you were injured you can "
-        "be eligible for immediate compensation. We believe we can help you out. When would be a "
-        "good time and day for a quick call to discuss what you are eligible for?"
-    ),
-    "day4": (
-        "Just wanted to check in with you. You recently inquired through one of our websites about "
-        "your rights and/or benefits from a recent car accident. I believe we can help you out. "
-        "What would be a good time and day for a quick call to discuss how we can help you. This "
-        "no obligation Consultation is completely free."
-    ),
-    "week1": (
-        "Are you still looking for someone to help you with your car Accident injury? You recently "
-        "inquired about benefits due to you from a recent car accident that you had. I was "
-        "following up to see if you would be open for a quick no obligation and free consultation "
-        "to explain what benefits you are entitled to. What time and day would work for a quick "
-        "phone call?"
-    ),
+# Two sequences, keyed by name. Each stage: (subject, body, has_own_signoff)
+SEQUENCES = {
+    "car": {
+        "immediate": (
+            "Your car accident injury inquiry",
+            "We’re reaching out to you in regards to the inquiry you did online through one of our "
+            "websites about a car accident injury you sustained recently. If you were injured you can "
+            "be eligible for immediate compensation. We believe we can help you out. When would be a "
+            "good time and day for a quick call to discuss what you are eligible for?", False),
+        "day4": (
+            "Checking in about your car accident inquiry",
+            "Just wanted to check in with you. You recently inquired through one of our websites about "
+            "your rights and/or benefits from a recent car accident. I believe we can help you out. "
+            "What would be a good time and day for a quick call to discuss how we can help you. This "
+            "no obligation Consultation is completely free.", False),
+        "week1": (
+            "Following up: your car accident injury",
+            "Are you still looking for someone to help you with your car Accident injury? You recently "
+            "inquired about benefits due to you from a recent car accident that you had. I was "
+            "following up to see if you would be open for a quick no obligation and free consultation "
+            "to explain what benefits you are entitled to. What time and day would work for a quick "
+            "phone call?", False),
+    },
+    "workcomp": {
+        "immediate": (
+            "Your work injury inquiry",
+            "We are reaching out to you in regards to the inquiry you did online through one of our "
+            "websites about an on the job injury you had. We believe we can help you out. What would be "
+            "a good time and day we can call you to discuss how we can help you? We are available 7 days "
+            "a week from 8am to 10 pm.\n\nThank you,\nAccident Defenders", True),
+        "day4": (
+            "Checking back about your work injury",
+            "Just wanted to check back with you. You inquired about in injury you sustained on the job "
+            "through one of our websites. I believe we can help you out. If you are injured and are not "
+            "able to work, you can be eligible for immediate compensation. When would be a good time for "
+            "a quick call to explain what you are entitled to?", False),
+        "week1": (
+            "Following up: your work injury",
+            "Are you still looking for someone to help you in regards to your work injury ? About a week "
+            "ago you reached out through our website Inquiring about your Work injury, benefits. Just "
+            "wanted to see if you would have a few minutes to talk about that anytime soon. What would be "
+            "a good time for a no obligation Free consultation to find out what You are entitled to.?", False),
+    },
 }
 
-SUBJECTS = {
-    "immediate": "Your car accident injury inquiry",
-    "day4": "Checking in about your car accident inquiry",
-    "week1": "Following up: your car accident injury",
-}
-
-# (stage, days after enrollment) in sending order
+# (stage, days after enrollment) in sending order; same timing for both sequences
 SCHEDULE = [("immediate", 0), ("day4", 4), ("week1", 7)]
 
 
@@ -75,13 +92,14 @@ def first_name(full_name):
     return token.capitalize() if token.isupper() or token.islower() else token
 
 
-def render(stage, name):
-    """Return (subject, plain-text body) for a stage."""
+def render(stage, name, sequence="car"):
+    """Return (subject, plain-text body) for a stage of a sequence."""
+    subject, text, own_signoff = SEQUENCES[sequence][stage]
+    body = f"{GREETING.format(first_name=first_name(name))}\n\n{text}"
     sig = _env("OUTREACH_SIGNATURE", "").replace("\\n", "\n").strip()
-    body = f"{GREETING.format(first_name=first_name(name))}\n\n{BODIES[stage]}"
-    if sig:
+    if sig and not own_signoff:
         body += f"\n\n{sig}"
-    return SUBJECTS[stage], body
+    return subject, body
 
 
 # ------------------------------------------------------------- state
@@ -96,7 +114,7 @@ def _save(state):
     state_path().write_text(json.dumps(state, indent=2, sort_keys=True))
 
 
-def enroll(key, name, email, now=None):
+def enroll(key, name, email, sequence="car", now=None):
     """Add a lead to the sequence (idempotent)."""
     if not email:
         log.info("outreach: %s has no email, not enrolled", key)
@@ -104,10 +122,10 @@ def enroll(key, name, email, now=None):
     state = _load()
     if key in state:
         return False
-    state[key] = {"name": name, "email": email,
+    state[key] = {"name": name, "email": email, "sequence": sequence,
                   "enrolled_at": (now or dt.datetime.now(dt.timezone.utc)).isoformat(), "sent": {}}
     _save(state)
-    log.info("outreach: enrolled %s (%s)", key, name)
+    log.info("outreach: enrolled %s (%s) in %s sequence", key, name, sequence)
     return True
 
 
@@ -187,7 +205,7 @@ def run_due(now=None, sender=send_email, replied=has_replied):
             except Exception:
                 log.exception("outreach: reply check failed for %s, holding %s", key, stage)
                 continue
-        subject, body = render(stage, entry["name"])
+        subject, body = render(stage, entry["name"], entry.get("sequence", "car"))
         if m == "dry-run":
             log.info("outreach [dry-run] %s -> %s: %s", stage, entry["email"], subject)
             continue  # nothing recorded, so it is retried once mode changes

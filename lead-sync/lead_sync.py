@@ -223,11 +223,11 @@ def _car_fields(source, detail):
 
 # One entry per email sender. `fields` supplies the source-specific API fields.
 SOURCES = [
-    {"name": "avvo", "sender": SENDER_FILTER, "subject_re": None, "parse": parse_lead, "fields": _avvo_fields},
+    {"name": "avvo", "sender": SENDER_FILTER, "subject_re": None, "parse": parse_lead, "outreach": "workcomp", "fields": _avvo_fields},
     {"name": "lbm", "sender": "noreply@leads.legalbrandmarketing.com", "subject_re": CAR_SUBJECT_RE,
-     "parse": parse_lbm, "outreach": True, "fields": _car_fields("Legal Brand Marketing", "LBM - Car Accident")},
+     "parse": parse_lbm, "outreach": "car", "fields": _car_fields("Legal Brand Marketing", "LBM - Car Accident")},
     {"name": "ilg", "sender": "newlead@injuryleadgen.com", "subject_re": CAR_SUBJECT_RE,
-     "parse": parse_ilg, "outreach": True, "fields": _car_fields("Injury Lead Gen", "ILG - Car Accident")},
+     "parse": parse_ilg, "outreach": "car", "fields": _car_fields("Injury Lead Gen", "ILG - Car Accident")},
 ]
 
 
@@ -336,7 +336,7 @@ def _process_one(imap, uid, source, seen_ids, dry_run):
     seen_ids.add(key)
     save_state(seen_ids)
     if source.get("outreach"):
-        outreach.enroll(key, lead["name"], lead["email"])
+        outreach.enroll(key, lead["name"], lead["email"], source["outreach"])
     imap.store(uid, "+FLAGS", "\\Seen")
 
 
