@@ -40,19 +40,19 @@ GREETING = "Hi {first_name},"
 SEQUENCES = {
     "car": {
         "immediate": (
-            "Your car accident injury inquiry",
+            "Your online inquiry about your car accident",
             "We’re reaching out to you in regards to the inquiry you did online through one of our "
             "websites about a car accident injury you sustained recently. If you were injured you can "
             "be eligible for immediate compensation. We believe we can help you out. When would be a "
             "good time and day for a quick call to discuss what you are eligible for?", False),
         "day4": (
-            "Checking in about your car accident inquiry",
+            "Your online inquiry about your car accident",
             "Just wanted to check in with you. You recently inquired through one of our websites about "
             "your rights and/or benefits from a recent car accident. I believe we can help you out. "
             "What would be a good time and day for a quick call to discuss how we can help you. This "
             "no obligation Consultation is completely free.", False),
         "week1": (
-            "Following up: your car accident injury",
+            "Your online inquiry about your car accident",
             "Are you still looking for someone to help you with your car Accident injury? You recently "
             "inquired about benefits due to you from a recent car accident that you had. I was "
             "following up to see if you would be open for a quick no obligation and free consultation "
@@ -61,19 +61,19 @@ SEQUENCES = {
     },
     "workcomp": {
         "immediate": (
-            "Your work injury inquiry",
+            "Your online inquiry about your work injury",
             "We are reaching out to you in regards to the inquiry you did online through one of our "
             "websites about an on the job injury you had. We believe we can help you out. What would be "
             "a good time and day we can call you to discuss how we can help you? We are available 7 days "
             "a week from 8am to 10 pm.\n\nThank you,\nAccident Defenders", True),
         "day4": (
-            "Checking back about your work injury",
+            "Your online inquiry about your work injury",
             "Just wanted to check back with you. You inquired about in injury you sustained on the job "
             "through one of our websites. I believe we can help you out. If you are injured and are not "
             "able to work, you can be eligible for immediate compensation. When would be a good time for "
             "a quick call to explain what you are entitled to?", False),
         "week1": (
-            "Following up: your work injury",
+            "Your online inquiry about your work injury",
             "Are you still looking for someone to help you in regards to your work injury ? About a week "
             "ago you reached out through our website Inquiring about your Work injury, benefits. Just "
             "wanted to see if you would have a few minutes to talk about that anytime soon. What would be "
