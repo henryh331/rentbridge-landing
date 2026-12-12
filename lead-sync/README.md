@@ -20,3 +20,6 @@ After a Legal Brand Marketing / Injury Lead Gen lead is posted, it is enrolled i
 sequence (`outreach.py`): immediately, day 4, and day 7. `OUTREACH_MODE` controls sending:
 `dry-run` (default, logs only), `test` (everything goes to `OUTREACH_TEST_TO`), `live` (to the lead).
 Mail goes out over Gmail SMTP with the same app password. Tests: `python tests/test_outreach.py`.
+Follow-ups stop automatically if the lead writes back: before day 4 and week 1, the inbox
+(All Mail) is searched for mail from the lead's address received after enrollment. If the check
+can't run (IMAP error), the follow-up is held and retried rather than sent.

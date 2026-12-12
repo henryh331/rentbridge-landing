@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import logging
 import os
+import imaplib
 import smtplib
 from email.message import EmailMessage
 from pathlib import Path
@@ -133,17 +134,59 @@ def send_email(to, subject, body):
         s.send_message(msg)
 
 
-def run_due(now=None, sender=send_email):
-    """Send every email that is due. Safe to call on each poll."""
+def has_replied(email_addr, since):
+    """True if the inbox has any email FROM `email_addr` received after `since`.
+
+    Searches All Mail (so archived replies count). Raises on connection problems:
+    the caller then holds the follow-up rather than risk emailing someone who replied.
+    """
+    imap = imaplib.IMAP4_SSL(_env("IMAP_HOST", "imap.gmail.com"))
+    try:
+        imap.login(_env("GMAIL_USER"), _env("GMAIL_APP_PASSWORD"))
+        status, _ = imap.select(_env("OUTREACH_REPLY_MAILBOX", '"[Gmail]/All Mail"'), readonly=True)
+        if status != "OK":
+            raise RuntimeError("could not open reply mailbox")
+        day = since.strftime("%d-%b-%Y")
+        status, data = imap.search(None, "SINCE", day, "FROM", f'"{email_addr}"')
+        for uid in (data[0].split() if status == "OK" else []):
+            _, meta = imap.fetch(uid, "(INTERNALDATE)")
+            received = imaplib.Internaldate2tuple(meta[0])
+            if received and dt.datetime(*received[:6], tzinfo=dt.timezone.utc) >= since - dt.timedelta(minutes=1):
+                return True
+        return False
+    finally:
+        try:
+            imap.logout()
+        except Exception:
+            pass
+
+
+def run_due(now=None, sender=send_email, replied=has_replied):
+    """Send every email that is due. Safe to call on each poll.
+
+    Before any follow-up (not the first email), checks whether the lead has
+    written back; if so the whole sequence stops for that lead.
+    """
     now = now or dt.datetime.now(dt.timezone.utc)
     m = mode()
     state = _load()
     for key, entry in state.items():
+        if entry.get("stopped"):
+            continue
         stage, stale = due_stage(entry, now)
         for s in stale:
             entry["sent"][s] = "skipped"
         if not stage:
             continue
+        if stage != "immediate":
+            try:
+                if replied(entry["email"], dt.datetime.fromisoformat(entry["enrolled_at"])):
+                    entry["stopped"] = f"replied (detected {now.isoformat()})"
+                    log.info("outreach: %s replied, stopping follow-ups for %s", entry["email"], key)
+                    continue
+            except Exception:
+                log.exception("outreach: reply check failed for %s, holding %s", key, stage)
+                continue
         subject, body = render(stage, entry["name"])
         if m == "dry-run":
             log.info("outreach [dry-run] %s -> %s: %s", stage, entry["email"], subject)
