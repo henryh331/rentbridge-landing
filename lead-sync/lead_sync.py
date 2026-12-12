@@ -40,6 +40,14 @@ TAGS = [t.strip() for t in cfg("LEAD_TAGS", "lead,avvo").split(",") if t.strip()
 # Left empty by default so the payload matches the documented schema exactly.
 NOTES_FIELD = cfg("NOTES_FIELD", "")
 
+# Car-accident sources (Legal Brand Marketing + Injury Lead Gen) go to their own pipeline.
+CAR_PIPELINE_ID = cfg("CAR_PIPELINE_ID", "b6a103e1-736a-4d5b-87b3-52abcd5160bc")
+CAR_COLUMN_ID = cfg("CAR_COLUMN_ID", "6500b97d-46e7-42f4-95af-73cf58186fb5")
+CAR_PRIORITY = cfg("CAR_PRIORITY", "medium")
+# Only these subjects are treated as car-accident leads (both senders also send
+# workers' comp leads and refund notices, which are ignored).
+CAR_SUBJECT_RE = cfg("CAR_SUBJECT_RE", r"auto accident|car accident")
+
 IMAP_HOST = cfg("IMAP_HOST", "imap.gmail.com")
 GMAIL_USER = cfg("GMAIL_USER")
 GMAIL_APP_PASSWORD = cfg("GMAIL_APP_PASSWORD")
@@ -108,15 +116,15 @@ def normalize_phone(raw):
     return ("+" + digits) if digits else ""
 
 
-def parse_lead(html):
-    """Extract a lead dict from the notification HTML, or None if not a lead."""
+def _readers(html):
+    """Return (after, inline) lookup helpers over the email's text lines."""
     p = _TextLines()
     p.feed(html)
     p.close()
     lines = p.lines
 
     def after(label):
-        """Value on the line following an exact `label` line (Question/Answer tables)."""
+        """Value on the line following an exact `label` line (label/value tables)."""
         for i, line in enumerate(lines[:-1]):
             if line.lower() == label.lower():
                 return lines[i + 1]
@@ -130,6 +138,12 @@ def parse_lead(html):
                 return m.group(1).strip()
         return ""
 
+    return after, inline
+
+
+def parse_lead(html):
+    """Avvo / Martindale (ExpertHub) notification -> lead dict, or None."""
+    after, inline = _readers(html)
     first, last = after("First Name"), after("Last Name")
     email_addr, phone = after("Email"), after("Phone")
     if not (first or last) or not (email_addr or phone):
@@ -150,16 +164,74 @@ def parse_lead(html):
     }
 
 
-def build_payload(lead):
-    payload = {
-        "name": lead["name"],
-        "email": lead["email"],
-        "phone": lead["phone"],
-        "lead_source": LEAD_SOURCE,
-        "tags": TAGS,
-        "pipeline_id": PIPELINE_ID,
-        "column_id": COLUMN_ID,
+def parse_lbm(html):
+    """Legal Brand Marketing auto-accident notification -> lead dict, or None."""
+    after, _ = _readers(html)
+    first, last = after("First Name"), after("Last Name")
+    email_addr, phone = after("Email"), after("Phone")
+    if not (first or last) or not (email_addr or phone):
+        return None
+    loc = ", ".join(x for x in (after("City"), after("State")) if x)
+    return {
+        "lead_id": f"LBM-{after('Lead ID')}" if after("Lead ID") else "",
+        "name": f"{first} {last}".strip(),
+        "email": email_addr.lower(),
+        "phone": normalize_phone(phone),
+        "practice_area": "Car Accident",
+        "location": f"{loc} {after('Zip Code')}".strip(),
+        "time_entered": "",
+        "case_summary": {},
+        "description": after("Notes"),
     }
+
+
+def parse_ilg(html):
+    """Injury Lead Gen auto-accident notification -> lead dict, or None."""
+    after, _ = _readers(html)
+    name, email_addr, phone = after("Name"), after("Email"), after("Phone")
+    if not name or not (email_addr or phone):
+        return None
+    return {
+        "lead_id": "",  # no ID in these emails; deduped on the Message-ID header
+        "name": name,
+        "email": email_addr.lower(),
+        "phone": normalize_phone(phone),
+        "practice_area": "Car Accident",
+        "location": after("Location"),
+        "time_entered": "",
+        "case_summary": {},
+        "description": after("Lead Notes"),
+    }
+
+
+def _avvo_fields():
+    return {"lead_source": LEAD_SOURCE, "tags": TAGS, "pipeline_id": PIPELINE_ID, "column_id": COLUMN_ID}
+
+
+def _car_fields(source, detail):
+    return lambda: {
+        "lead_source": source,
+        "lead_source_detail": {"value": detail},
+        "tags": ["lead", "car-accident"],
+        "pipeline_id": CAR_PIPELINE_ID,
+        "column_id": CAR_COLUMN_ID,
+        "priority": CAR_PRIORITY,
+    }
+
+
+# One entry per email sender. `fields` supplies the source-specific API fields.
+SOURCES = [
+    {"name": "avvo", "sender": SENDER_FILTER, "subject_re": None, "parse": parse_lead, "fields": _avvo_fields},
+    {"name": "lbm", "sender": "noreply@leads.legalbrandmarketing.com", "subject_re": CAR_SUBJECT_RE,
+     "parse": parse_lbm, "fields": _car_fields("Legal Brand Marketing", "LBM - Car Accident")},
+    {"name": "ilg", "sender": "newlead@injuryleadgen.com", "subject_re": CAR_SUBJECT_RE,
+     "parse": parse_ilg, "fields": _car_fields("Injury Lead Gen", "ILG - Car Accident")},
+]
+
+
+def build_payload(lead, source=None):
+    source = source or SOURCES[0]
+    payload = {"name": lead["name"], "email": lead["email"], "phone": lead["phone"], **source["fields"]()}
     if NOTES_FIELD:
         parts = [f"Case Lead ID: {lead['lead_id']}", f"Practice Area: {lead['practice_area']}",
                  f"Location: {lead['location']}", f"Time Entered: {lead['time_entered']}"]
@@ -216,43 +288,50 @@ def process_inbox(dry_run=False):
     imap.login(GMAIL_USER, GMAIL_APP_PASSWORD)
     try:
         imap.select(MAILBOX)
-        # Only unread mail from the lead-notification sender.
         since = (datetime.date.today() - datetime.timedelta(days=MAX_AGE_DAYS)).strftime("%d-%b-%Y")
-        status, data = imap.search(None, "UNSEEN", "SINCE", since, "FROM", f'"{SENDER_FILTER}"')
-        uids = data[0].split() if status == "OK" else []
-        log.info("%d unread candidate email(s)", len(uids))
-        for uid in uids:
-            # BODY.PEEK keeps the mail unread until we've handled it successfully.
-            _, msg_data = imap.fetch(uid, "(BODY.PEEK[])")
-            msg = email.message_from_bytes(msg_data[0][1])
-            subject = str(make_header(decode_header(msg.get("Subject", ""))))
-            lead = parse_lead(html_from_message(msg))
-            if not lead:
-                log.warning("uid %s (%r): no lead found, leaving unread", uid.decode(), subject)
-                continue
-            key = lead["lead_id"] or msg.get("Message-ID", uid.decode())
-            if key in seen_ids:
-                log.info("lead %s already sent, marking read", key)
-                imap.store(uid, "+FLAGS", "\\Seen")
-                continue
-            payload = build_payload(lead)
-            if dry_run:
-                print(json.dumps(payload, indent=2))
-                continue
-            try:
-                status_code, body = post_lead(payload)
-            except urllib.error.HTTPError as e:
-                log.error("lead %s: API returned %s: %s", key, e.code, e.read().decode(errors="replace")[:300])
-                continue  # stays unread -> retried next run
-            except urllib.error.URLError as e:
-                log.error("lead %s: network error: %s", key, e.reason)
-                continue
-            log.info("lead %s (%s) posted: HTTP %s", key, lead["name"], status_code)
-            seen_ids.add(key)
-            save_state(seen_ids)
-            imap.store(uid, "+FLAGS", "\\Seen")
+        for source in SOURCES:
+            status, data = imap.search(None, "UNSEEN", "SINCE", since, "FROM", f'"{source["sender"]}"')
+            uids = data[0].split() if status == "OK" else []
+            log.info("[%s] %d unread candidate email(s)", source["name"], len(uids))
+            for uid in uids:
+                _process_one(imap, uid, source, seen_ids, dry_run)
     finally:
         imap.logout()
+
+
+def _process_one(imap, uid, source, seen_ids, dry_run):
+    # BODY.PEEK keeps the mail unread until we've handled it successfully.
+    _, msg_data = imap.fetch(uid, "(BODY.PEEK[])")
+    msg = email.message_from_bytes(msg_data[0][1])
+    subject = str(make_header(decode_header(msg.get("Subject", ""))))
+    if source["subject_re"] and not re.search(source["subject_re"], subject, re.I):
+        log.debug("[%s] skipping %r (subject not a car-accident lead)", source["name"], subject)
+        return
+    lead = source["parse"](html_from_message(msg))
+    if not lead:
+        log.warning("[%s] uid %s (%r): no lead found, leaving unread", source["name"], uid.decode(), subject)
+        return
+    key = lead["lead_id"] or msg.get("Message-ID", "").strip() or f"{source['name']}:{uid.decode()}"
+    if key in seen_ids:
+        log.info("lead %s already sent, marking read", key)
+        imap.store(uid, "+FLAGS", "\\Seen")
+        return
+    payload = build_payload(lead, source)
+    if dry_run:
+        print(json.dumps(payload, indent=2))
+        return
+    try:
+        status_code, _ = post_lead(payload)
+    except urllib.error.HTTPError as e:
+        log.error("lead %s: API returned %s: %s", key, e.code, e.read().decode(errors="replace")[:300])
+        return  # stays unread -> retried next run
+    except urllib.error.URLError as e:
+        log.error("lead %s: network error: %s", key, e.reason)
+        return
+    log.info("[%s] lead %s (%s) posted: HTTP %s", source["name"], key, lead["name"], status_code)
+    seen_ids.add(key)
+    save_state(seen_ids)
+    imap.store(uid, "+FLAGS", "\\Seen")
 
 
 def main():
