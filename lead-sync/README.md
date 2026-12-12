@@ -32,3 +32,8 @@ can't run (IMAP error), the follow-up is held and retried rather than sent.
 3. Actions tab > "Lead sync" > Run workflow to test once by hand.
 Optional **Variables**: `OUTREACH_MODE` (`live` default, `test`, or `dry-run`) and `OUTREACH_SIGNATURE`.
 State is stored AES-encrypted on the `lead-state` branch; logs contain no names, emails or phones.
+
+Outreach also stops for a lead when the CRM shows someone has worked it: before every email the
+lead is looked up by email in ClientWork, and sending stops if its `status` is no longer `lead`
+(e.g. `contacted`), it was moved out of the pipeline column it was created in, it is marked
+do-not-email, or (for follow-ups) it was deleted. If the CRM can't be reached the email is held.

@@ -336,7 +336,7 @@ def _process_one(imap, uid, source, seen_ids, dry_run):
     seen_ids.add(key)
     save_state(seen_ids)
     if source.get("outreach"):
-        outreach.enroll(key, lead["name"], lead["email"], source["outreach"])
+        outreach.enroll(key, lead["name"], lead["email"], source["outreach"], payload["column_id"])
     imap.store(uid, "+FLAGS", "\\Seen")
 
 

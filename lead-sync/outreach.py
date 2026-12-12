@@ -15,6 +15,8 @@ import logging
 import os
 import imaplib
 import smtplib
+import urllib.parse
+import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -114,7 +116,7 @@ def _save(state):
     state_path().write_text(json.dumps(state, indent=2, sort_keys=True))
 
 
-def enroll(key, name, email, sequence="car", now=None):
+def enroll(key, name, email, sequence="car", column_id=None, now=None):
     """Add a lead to the sequence (idempotent)."""
     if not email:
         log.info("outreach: %s has no email, not enrolled", key)
@@ -122,7 +124,7 @@ def enroll(key, name, email, sequence="car", now=None):
     state = _load()
     if key in state:
         return False
-    state[key] = {"name": name, "email": email, "sequence": sequence,
+    state[key] = {"name": name, "email": email, "sequence": sequence, "column_id": column_id,
                   "enrolled_at": (now or dt.datetime.now(dt.timezone.utc)).isoformat(), "sent": {}}
     _save(state)
     log.info("outreach: enrolled %s in %s sequence", key, sequence)
@@ -152,6 +154,43 @@ def send_email(to, subject, body):
         s.send_message(msg)
 
 
+# Column each sequence's leads are created in (fallback for entries saved before
+# the column was stored). A lead that moves elsewhere has been picked up by a person.
+_DEFAULT_COLUMN = {
+    "car": "6500b97d-46e7-42f4-95af-73cf58186fb5",
+    "workcomp": "b66a03ee-5e89-4446-874c-235896496bb8",
+}
+
+
+def crm_stop_reason(entry, stage):
+    """Why outreach should stop for this lead according to the CRM, or None to continue.
+
+    Stops when someone has worked the lead: its status is no longer "lead" (e.g.
+    "contacted"), it was moved out of the pipeline column it was created in, it was
+    marked do-not-email, or (for follow-ups) it no longer exists. Raises on API errors,
+    so the caller holds the email rather than sending blind.
+    """
+    base = _env("CLIENTWORK_API_URL", "https://app.clientwork.ai/api/leads")
+    req = urllib.request.Request(
+        f"{base}?email={urllib.parse.quote(entry['email'])}&limit=20",
+        headers={"X-API-Key": _env("CLIENTWORK_API_KEY", "")})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        records = json.load(resp).get("data", [])
+    records = [r for r in records if (r.get("email") or "").lower() == entry["email"].lower()]
+    if not records:
+        return "lead no longer in CRM" if stage != "immediate" else None
+    expected = entry.get("column_id") or _DEFAULT_COLUMN.get(entry.get("sequence", "car"))
+    for r in records:
+        status = (r.get("status") or "lead").lower()
+        if status != "lead":
+            return f"CRM status is '{status}'"
+        if r.get("do_not_email"):
+            return "marked do-not-email"
+        if expected and r.get("column_id") and r["column_id"] != expected:
+            return "lead moved to another pipeline column"
+    return None
+
+
 def has_replied(email_addr, since):
     """True if the inbox has any email FROM `email_addr` received after `since`.
 
@@ -179,11 +218,12 @@ def has_replied(email_addr, since):
             pass
 
 
-def run_due(now=None, sender=send_email, replied=has_replied):
+def run_due(now=None, sender=send_email, replied=has_replied, crm=crm_stop_reason):
     """Send every email that is due. Safe to call on each poll.
 
-    Before any follow-up (not the first email), checks whether the lead has
-    written back; if so the whole sequence stops for that lead.
+    Before every email, checks the CRM (status changed to e.g. "contacted", lead
+    moved, do-not-email): if so the whole sequence stops for that lead. Before any
+    follow-up, also checks whether the lead has written back.
     """
     now = now or dt.datetime.now(dt.timezone.utc)
     m = mode()
@@ -195,6 +235,15 @@ def run_due(now=None, sender=send_email, replied=has_replied):
         for s in stale:
             entry["sent"][s] = "skipped"
         if not stage:
+            continue
+        try:
+            reason = crm(entry, stage)
+        except Exception:
+            log.exception("outreach: CRM check failed for %s, holding %s", key, stage)
+            continue
+        if reason:
+            entry["stopped"] = f"{reason} (detected {now.isoformat()})"
+            log.info("outreach: %s, stopping outreach for %s", reason, key)
             continue
         if stage != "immediate":
             try:
