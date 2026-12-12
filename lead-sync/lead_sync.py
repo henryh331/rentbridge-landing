@@ -309,11 +309,11 @@ def _process_one(imap, uid, source, seen_ids, dry_run):
     msg = email.message_from_bytes(msg_data[0][1])
     subject = str(make_header(decode_header(msg.get("Subject", ""))))
     if source["subject_re"] and not re.search(source["subject_re"], subject, re.I):
-        log.debug("[%s] skipping %r (subject not a car-accident lead)", source["name"], subject)
+        log.debug("[%s] skipping email (subject not a car-accident lead)", source["name"])
         return
     lead = source["parse"](html_from_message(msg))
     if not lead:
-        log.warning("[%s] uid %s (%r): no lead found, leaving unread", source["name"], uid.decode(), subject)
+        log.warning("[%s] uid %s: no lead found, leaving unread", source["name"], uid.decode())
         return
     key = lead["lead_id"] or msg.get("Message-ID", "").strip() or f"{source['name']}:{uid.decode()}"
     if key in seen_ids:
@@ -327,12 +327,12 @@ def _process_one(imap, uid, source, seen_ids, dry_run):
     try:
         status_code, _ = post_lead(payload)
     except urllib.error.HTTPError as e:
-        log.error("lead %s: API returned %s: %s", key, e.code, e.read().decode(errors="replace")[:300])
+        log.error("lead %s: API returned HTTP %s", key, e.code)
         return  # stays unread -> retried next run
     except urllib.error.URLError as e:
         log.error("lead %s: network error: %s", key, e.reason)
         return
-    log.info("[%s] lead %s (%s) posted: HTTP %s", source["name"], key, lead["name"], status_code)
+    log.info("[%s] lead %s posted: HTTP %s", source["name"], key, status_code)
     seen_ids.add(key)
     save_state(seen_ids)
     if source.get("outreach"):

@@ -1,0 +1,64 @@
+name: Lead sync
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # GitHub may delay scheduled runs by several minutes
+  workflow_dispatch: {}      # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: write            # only used to save the encrypted state branch
+
+concurrency:
+  group: lead-sync
+  cancel-in-progress: false  # never run two syncs at once (would double-post leads)
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      CLIENTWORK_API_KEY: ${{ secrets.CLIENTWORK_API_KEY }}
+      STATE_KEY: ${{ secrets.STATE_KEY }}
+      # live | test | dry-run. Change it without editing code: repo Settings >
+      # Secrets and variables > Actions > Variables > OUTREACH_MODE
+      OUTREACH_MODE: ${{ vars.OUTREACH_MODE || 'live' }}
+      OUTREACH_SIGNATURE: ${{ vars.OUTREACH_SIGNATURE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # State (which leads were posted / which emails were sent) lives on an
+      # orphan branch as an AES-encrypted file, because this repo is public.
+      - name: Restore state
+        run: |
+          if git ls-remote --exit-code --heads origin lead-state >/dev/null 2>&1; then
+            git fetch -q --depth=1 origin lead-state
+            git show FETCH_HEAD:state.enc > /tmp/state.enc
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:STATE_KEY -in /tmp/state.enc | tar -xz -C lead-sync
+            echo "state restored"
+          else
+            echo "no saved state yet (first run)"
+          fi
+
+      - name: Sync leads
+        working-directory: lead-sync
+        run: python lead_sync.py
+
+      - name: Save state
+        if: always()
+        run: |
+          cd lead-sync
+          files=$(ls processed_leads.json outreach_state.json 2>/dev/null || true)
+          [ -z "$files" ] && exit 0
+          tar -cz $files | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:STATE_KEY -out /tmp/state.enc
+          rm -rf /tmp/st && mkdir /tmp/st && cp /tmp/state.enc /tmp/st/state.enc && cd /tmp/st
+          git init -q -b lead-state
+          git config user.name "lead-sync"
+          git config user.email "lead-sync@users.noreply.github.com"
+          git add state.enc && git commit -q -m "state"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" lead-state

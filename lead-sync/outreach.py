@@ -125,7 +125,7 @@ def enroll(key, name, email, sequence="car", now=None):
     state[key] = {"name": name, "email": email, "sequence": sequence,
                   "enrolled_at": (now or dt.datetime.now(dt.timezone.utc)).isoformat(), "sent": {}}
     _save(state)
-    log.info("outreach: enrolled %s (%s) in %s sequence", key, name, sequence)
+    log.info("outreach: enrolled %s in %s sequence", key, sequence)
     return True
 
 
@@ -200,14 +200,14 @@ def run_due(now=None, sender=send_email, replied=has_replied):
             try:
                 if replied(entry["email"], dt.datetime.fromisoformat(entry["enrolled_at"])):
                     entry["stopped"] = f"replied (detected {now.isoformat()})"
-                    log.info("outreach: %s replied, stopping follow-ups for %s", entry["email"], key)
+                    log.info("outreach: lead replied, stopping follow-ups for %s", key)
                     continue
             except Exception:
                 log.exception("outreach: reply check failed for %s, holding %s", key, stage)
                 continue
         subject, body = render(stage, entry["name"], entry.get("sequence", "car"))
         if m == "dry-run":
-            log.info("outreach [dry-run] %s -> %s: %s", stage, entry["email"], subject)
+            log.info("outreach [dry-run] would send %s for %s", stage, key)
             continue  # nothing recorded, so it is retried once mode changes
         to = entry["email"] if m == "live" else _env("OUTREACH_TEST_TO", "demoashishbgs@gmail.com")
         try:
@@ -216,5 +216,5 @@ def run_due(now=None, sender=send_email, replied=has_replied):
             log.exception("outreach: failed to send %s for %s, will retry", stage, key)
             continue
         entry["sent"][stage] = now.isoformat()
-        log.info("outreach [%s] sent %s for %s to %s", m, stage, key, to)
+        log.info("outreach [%s] sent %s for %s", m, stage, key)
     _save(state)

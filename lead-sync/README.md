@@ -23,3 +23,12 @@ Mail goes out over Gmail SMTP with the same app password. Tests: `python tests/t
 Follow-ups stop automatically if the lead writes back: before day 4 and week 1, the inbox
 (All Mail) is searched for mail from the lead's address received after enrollment. If the check
 can't run (IMAP error), the follow-up is held and retried rather than sent.
+
+## Running it free 24/7 (GitHub Actions)
+`.github/workflows/lead-sync.yml` runs the sync every ~5 minutes. Setup:
+1. Repo Settings > Secrets and variables > Actions > **Secrets**: `GMAIL_USER`, `GMAIL_APP_PASSWORD`,
+   `CLIENTWORK_API_KEY`, and `STATE_KEY` (any long random string, e.g. `openssl rand -base64 32`).
+2. Merge the workflow to `main` (GitHub only runs schedules from the default branch).
+3. Actions tab > "Lead sync" > Run workflow to test once by hand.
+Optional **Variables**: `OUTREACH_MODE` (`live` default, `test`, or `dry-run`) and `OUTREACH_SIGNATURE`.
+State is stored AES-encrypted on the `lead-state` branch; logs contain no names, emails or phones.
