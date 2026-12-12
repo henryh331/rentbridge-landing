@@ -14,3 +14,9 @@ and are retried on the next run.
    or schedule it with cron: `*/2 * * * * cd /path/lead-sync && set -a && . ./.env && python lead_sync.py`
 
 Tests: `python tests/test_parse.py`
+
+## Email outreach (car-accident leads)
+After a Legal Brand Marketing / Injury Lead Gen lead is posted, it is enrolled in a 3-email
+sequence (`outreach.py`): immediately, day 4, and day 7. `OUTREACH_MODE` controls sending:
+`dry-run` (default, logs only), `test` (everything goes to `OUTREACH_TEST_TO`), `live` (to the lead).
+Mail goes out over Gmail SMTP with the same app password. Tests: `python tests/test_outreach.py`.

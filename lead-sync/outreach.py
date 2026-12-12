@@ -1,0 +1,159 @@
+"""Automated email outreach for car-accident leads.
+
+Each enrolled lead gets three emails: immediate, day 4, and day 7 (1 week).
+Standard library only; mail is sent over Gmail SMTP with the same app password
+the inbox poller uses.
+
+OUTREACH_MODE controls what actually happens (default: dry-run, nothing is sent):
+  dry-run  log what would be sent, send nothing          <- default
+  test     send every email to OUTREACH_TEST_TO instead of the lead
+  live     send to the real lead
+"""
+import datetime as dt
+import json
+import logging
+import os
+import smtplib
+from email.message import EmailMessage
+from pathlib import Path
+
+log = logging.getLogger("outreach")
+
+
+def _env(name, default=None):
+    return os.environ.get(name, default)
+
+
+def mode():
+    return _env("OUTREACH_MODE", "dry-run").lower()
+
+
+def state_path():
+    return Path(_env("OUTREACH_STATE_FILE", Path(__file__).with_name("outreach_state.json")))
+
+
+# ------------------------------------------------------------- templates
+GREETING = "Hi {first_name},"
+
+BODIES = {
+    "immediate": (
+        "We’re reaching out to you in regards to the inquiry you did online through one of our "
+        "websites about a car accident injury you sustained recently. If you were injured you can "
+        "be eligible for immediate compensation. We believe we can help you out. When would be a "
+        "good time and day for a quick call to discuss what you are eligible for?"
+    ),
+    "day4": (
+        "Just wanted to check in with you. You recently inquired through one of our websites about "
+        "your rights and/or benefits from a recent car accident. I believe we can help you out. "
+        "What would be a good time and day for a quick call to discuss how we can help you. This "
+        "no obligation Consultation is completely free."
+    ),
+    "week1": (
+        "Are you still looking for someone to help you with your car Accident injury? You recently "
+        "inquired about benefits due to you from a recent car accident that you had. I was "
+        "following up to see if you would be open for a quick no obligation and free consultation "
+        "to explain what benefits you are entitled to. What time and day would work for a quick "
+        "phone call?"
+    ),
+}
+
+SUBJECTS = {
+    "immediate": "Your car accident injury inquiry",
+    "day4": "Checking in about your car accident inquiry",
+    "week1": "Following up: your car accident injury",
+}
+
+# (stage, days after enrollment) in sending order
+SCHEDULE = [("immediate", 0), ("day4", 4), ("week1", 7)]
+
+
+def first_name(full_name):
+    token = (full_name or "").strip().split(" ")[0]
+    if not token:
+        return "there"
+    return token.capitalize() if token.isupper() or token.islower() else token
+
+
+def render(stage, name):
+    """Return (subject, plain-text body) for a stage."""
+    sig = _env("OUTREACH_SIGNATURE", "").replace("\\n", "\n").strip()
+    body = f"{GREETING.format(first_name=first_name(name))}\n\n{BODIES[stage]}"
+    if sig:
+        body += f"\n\n{sig}"
+    return SUBJECTS[stage], body
+
+
+# ------------------------------------------------------------- state
+def _load():
+    try:
+        return json.loads(state_path().read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _save(state):
+    state_path().write_text(json.dumps(state, indent=2, sort_keys=True))
+
+
+def enroll(key, name, email, now=None):
+    """Add a lead to the sequence (idempotent)."""
+    if not email:
+        log.info("outreach: %s has no email, not enrolled", key)
+        return False
+    state = _load()
+    if key in state:
+        return False
+    state[key] = {"name": name, "email": email,
+                  "enrolled_at": (now or dt.datetime.now(dt.timezone.utc)).isoformat(), "sent": {}}
+    _save(state)
+    log.info("outreach: enrolled %s (%s)", key, name)
+    return True
+
+
+def due_stage(entry, now):
+    """Stage to send now for this lead, or None. Overdue earlier stages are skipped."""
+    enrolled = dt.datetime.fromisoformat(entry["enrolled_at"])
+    due = [s for s, days in SCHEDULE
+           if s not in entry["sent"] and enrolled + dt.timedelta(days=days) <= now]
+    if not due:
+        return None, []
+    return due[-1], due[:-1]  # send the latest due stage, skip stale ones
+
+
+# ------------------------------------------------------------- sending
+def send_email(to, subject, body):
+    user, pwd = _env("GMAIL_USER"), _env("GMAIL_APP_PASSWORD")
+    msg = EmailMessage()
+    msg["From"] = _env("OUTREACH_FROM", user)
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    with smtplib.SMTP_SSL(_env("SMTP_HOST", "smtp.gmail.com"), 465, timeout=30) as s:
+        s.login(user, pwd)
+        s.send_message(msg)
+
+
+def run_due(now=None, sender=send_email):
+    """Send every email that is due. Safe to call on each poll."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    m = mode()
+    state = _load()
+    for key, entry in state.items():
+        stage, stale = due_stage(entry, now)
+        for s in stale:
+            entry["sent"][s] = "skipped"
+        if not stage:
+            continue
+        subject, body = render(stage, entry["name"])
+        if m == "dry-run":
+            log.info("outreach [dry-run] %s -> %s: %s", stage, entry["email"], subject)
+            continue  # nothing recorded, so it is retried once mode changes
+        to = entry["email"] if m == "live" else _env("OUTREACH_TEST_TO", "demoashishbgs@gmail.com")
+        try:
+            sender(to, subject, body)
+        except Exception:
+            log.exception("outreach: failed to send %s for %s, will retry", stage, key)
+            continue
+        entry["sent"][stage] = now.isoformat()
+        log.info("outreach [%s] sent %s for %s to %s", m, stage, key, to)
+    _save(state)

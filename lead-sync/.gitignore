@@ -1,3 +1,4 @@
 processed_leads.json
 .env
 __pycache__/
+outreach_state.json

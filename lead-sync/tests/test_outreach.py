@@ -1,0 +1,53 @@
+import sys, os, pathlib, tempfile, unittest, datetime as dt
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+os.environ["OUTREACH_STATE_FILE"] = tempfile.mktemp(suffix=".json")
+import outreach
+
+T0 = dt.datetime(2026, 12, 12, tzinfo=dt.timezone.utc)
+
+class T(unittest.TestCase):
+    def setUp(self):
+        pathlib.Path(os.environ["OUTREACH_STATE_FILE"]).unlink(missing_ok=True)
+        self.sent = []
+        self.send = lambda to, s, b: self.sent.append((to, s, b))
+
+    def test_names(self):
+        self.assertEqual(outreach.first_name("Mustafa SULIMAN"), "Mustafa")
+        self.assertEqual(outreach.first_name("cora fowler"), "Cora")
+        self.assertEqual(outreach.first_name("MARIO X"), "Mario")
+        self.assertEqual(outreach.first_name(""), "there")
+
+    def test_render(self):
+        subj, body = outreach.render("immediate", "Joanne Smith")
+        self.assertTrue(body.startswith("Hi Joanne,\n\nWe’re reaching out"))
+        self.assertIn("immediate compensation", body)
+
+    def test_dry_run_sends_nothing(self):
+        os.environ["OUTREACH_MODE"] = "dry-run"
+        outreach.enroll("k", "Joanne", "j@example.com", T0)
+        outreach.run_due(T0, self.send)
+        self.assertEqual(self.sent, [])
+
+    def test_test_mode_redirects_and_schedule(self):
+        os.environ["OUTREACH_MODE"] = "test"
+        outreach.enroll("k", "Joanne", "real@example.com", T0)
+        outreach.run_due(T0, self.send); outreach.run_due(T0, self.send)       # no double send
+        outreach.run_due(T0 + dt.timedelta(days=3), self.send)                  # nothing due
+        outreach.run_due(T0 + dt.timedelta(days=4), self.send)                  # day 4
+        outreach.run_due(T0 + dt.timedelta(days=7), self.send)                  # week 1
+        outreach.run_due(T0 + dt.timedelta(days=30), self.send)                 # done
+        self.assertEqual(len(self.sent), 3)
+        self.assertTrue(all(to == "demoashishbgs@gmail.com" for to, _, _ in self.sent))
+        self.assertIn("Just wanted to check in", self.sent[1][2])
+        self.assertIn("Are you still looking", self.sent[2][2])
+
+    def test_live_goes_to_lead_and_skips_stale(self):
+        os.environ["OUTREACH_MODE"] = "live"
+        outreach.enroll("k", "Joanne", "real@example.com", T0)
+        outreach.run_due(T0 + dt.timedelta(days=8), self.send)  # script was down: send only latest
+        self.assertEqual([(t, "Are you still" in b) for t, _, b in self.sent], [("real@example.com", True)])
+
+    def test_no_email_not_enrolled(self):
+        self.assertFalse(outreach.enroll("k2", "X", "", T0))
+
+unittest.main()

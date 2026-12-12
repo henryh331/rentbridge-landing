@@ -24,6 +24,8 @@ from email.header import decode_header, make_header
 from html.parser import HTMLParser
 from pathlib import Path
 
+import outreach
+
 log = logging.getLogger("lead_sync")
 
 # ----------------------------------------------------------------- config
@@ -223,9 +225,9 @@ def _car_fields(source, detail):
 SOURCES = [
     {"name": "avvo", "sender": SENDER_FILTER, "subject_re": None, "parse": parse_lead, "fields": _avvo_fields},
     {"name": "lbm", "sender": "noreply@leads.legalbrandmarketing.com", "subject_re": CAR_SUBJECT_RE,
-     "parse": parse_lbm, "fields": _car_fields("Legal Brand Marketing", "LBM - Car Accident")},
+     "parse": parse_lbm, "outreach": True, "fields": _car_fields("Legal Brand Marketing", "LBM - Car Accident")},
     {"name": "ilg", "sender": "newlead@injuryleadgen.com", "subject_re": CAR_SUBJECT_RE,
-     "parse": parse_ilg, "fields": _car_fields("Injury Lead Gen", "ILG - Car Accident")},
+     "parse": parse_ilg, "outreach": True, "fields": _car_fields("Injury Lead Gen", "ILG - Car Accident")},
 ]
 
 
@@ -297,6 +299,8 @@ def process_inbox(dry_run=False):
                 _process_one(imap, uid, source, seen_ids, dry_run)
     finally:
         imap.logout()
+    if not dry_run:
+        outreach.run_due()  # immediate / day-4 / week-1 emails that have come due
 
 
 def _process_one(imap, uid, source, seen_ids, dry_run):
@@ -331,6 +335,8 @@ def _process_one(imap, uid, source, seen_ids, dry_run):
     log.info("[%s] lead %s (%s) posted: HTTP %s", source["name"], key, lead["name"], status_code)
     seen_ids.add(key)
     save_state(seen_ids)
+    if source.get("outreach"):
+        outreach.enroll(key, lead["name"], lead["email"])
     imap.store(uid, "+FLAGS", "\\Seen")
 
 
