@@ -121,6 +121,8 @@ class T(unittest.TestCase):
                 ([{"email": "a@x.com", "status": "Contacted", "column_id": col}], "day4", "CRM status is 'contacted'"),
                 ([{"email": "a@x.com", "status": "lead", "column_id": "other"}], "day4", "lead moved to another pipeline column"),
                 ([{"email": "a@x.com", "status": "lead", "column_id": col, "do_not_email": True}], "day4", "marked do-not-email"),
+                ([{"email": "a@x.com", "status": "lead", "column_id": col, "tags": ["lead", "Contacted"]}], "day4", "lead tagged 'contacted'"),
+                ([{"email": "a@x.com", "status": "lead", "column_id": col, "tags": ["lead", "car-accident"]}], "day4", None),
                 ([], "day4", "lead no longer in CRM"),
                 ([], "immediate", None),
             ]

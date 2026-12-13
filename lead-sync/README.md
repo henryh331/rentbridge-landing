@@ -37,3 +37,5 @@ Outreach also stops for a lead when the CRM shows someone has worked it: before 
 lead is looked up by email in ClientWork, and sending stops if its `status` is no longer `lead`
 (e.g. `contacted`), it was moved out of the pipeline column it was created in, it is marked
 do-not-email, or (for follow-ups) it was deleted. If the CRM can't be reached the email is held.
+A lead that carries the tag `contacted` (configurable via `OUTREACH_STOP_TAGS`, comma-separated) also stops
+outreach. This is the workaround for ClientWork's "contacted" field not being readable through the API.

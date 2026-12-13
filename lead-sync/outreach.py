@@ -167,7 +167,7 @@ def crm_stop_reason(entry, stage):
 
     Stops when someone has worked the lead: its status is no longer "lead" (e.g.
     "contacted"), it was moved out of the pipeline column it was created in, it was
-    marked do-not-email, or (for follow-ups) it no longer exists. Raises on API errors,
+    marked do-not-email, it carries a stop tag (default: "contacted"), or (for follow-ups) it no longer exists. Raises on API errors,
     so the caller holds the email rather than sending blind.
     """
     base = _env("CLIENTWORK_API_URL", "https://app.clientwork.ai/api/leads")
@@ -186,6 +186,10 @@ def crm_stop_reason(entry, stage):
             return f"CRM status is '{status}'"
         if r.get("do_not_email"):
             return "marked do-not-email"
+        stop_tags = {t.strip().lower() for t in _env("OUTREACH_STOP_TAGS", "contacted").split(",") if t.strip()}
+        hit = stop_tags & {str(t.get("name") if isinstance(t, dict) else t).lower() for t in (r.get("tags") or [])}
+        if hit:
+            return f"lead tagged '{sorted(hit)[0]}'"
         if expected and r.get("column_id") and r["column_id"] != expected:
             return "lead moved to another pipeline column"
     return None
