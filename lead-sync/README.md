@@ -39,3 +39,15 @@ lead is looked up by email in ClientWork, and sending stops if its `status` is n
 do-not-email, or (for follow-ups) it was deleted. If the CRM can't be reached the email is held.
 A lead that carries the tag `contacted` (configurable via `OUTREACH_STOP_TAGS`, comma-separated) also stops
 outreach. This is the workaround for ClientWork's "contacted" field not being readable through the API.
+
+## Telegram bot: "move this lead to contacted"
+`telegram_bot.py` is a standalone long-polling bot (stdlib only). Message it
+"move Jane Smith to contacted" or "move jane@example.com to contacted" (add "avvo" for the
+Avvo pipeline; Car Accident Leads is the default). It finds the lead in ClientWork, moves it
+to the Contacted column, and replies with the result. If a name matches several leads or
+none, it changes nothing and says so.
+- Set `TELEGRAM_BOT_TOKEN`, `CLIENTWORK_API_KEY` and `TELEGRAM_ALLOWED_IDS` (it refuses to start
+  without an allowlist; messages from other users are ignored).
+- Run: `set -a; . ./.env; set +a; python telegram_bot.py` on any always-on host (VPS, Fly, Render, Railway).
+- Only one process can poll a bot token at a time; stop any other Telegram plugin using it.
+- Tests: `python tests/test_telegram_bot.py`
