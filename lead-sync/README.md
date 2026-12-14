@@ -50,4 +50,8 @@ none, it changes nothing and says so.
   without an allowlist; messages from other users are ignored).
 - Run: `set -a; . ./.env; set +a; python telegram_bot.py` on any always-on host (VPS, Fly, Render, Railway).
 - Only one process can poll a bot token at a time; stop any other Telegram plugin using it.
+- **Free 24/7 via GitHub Actions:** `.github/workflows/telegram-bot.yml` runs `python telegram_bot.py --once`
+  every ~5 min (replies take up to ~5 min; Telegram keeps unread messages 24h). Add repo **Secrets**
+  `TELEGRAM_BOT_TOKEN`, `CLIENTWORK_API_KEY`, `TELEGRAM_ALLOWED_IDS`, merge to `main`, then Actions >
+  "Telegram bot" > Run workflow to test. Don't also run the polling mode or another Telegram plugin on the same token.
 - Tests: `python tests/test_telegram_bot.py`

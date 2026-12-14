@@ -1,0 +1,30 @@
+name: Telegram bot
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # GitHub may delay scheduled runs by several minutes
+  workflow_dispatch: {}      # run by hand from the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-bot
+  cancel-in-progress: false  # never handle the same messages twice at once
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      CLIENTWORK_API_KEY: ${{ secrets.CLIENTWORK_API_KEY }}
+      TELEGRAM_ALLOWED_IDS: ${{ secrets.TELEGRAM_ALLOWED_IDS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Handle waiting Telegram messages
+        working-directory: lead-sync
+        run: python telegram_bot.py --once

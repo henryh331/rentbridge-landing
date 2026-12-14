@@ -9,6 +9,7 @@ Env:
   CLIENTWORK_API_KEY      ClientWork API key (sk_...)
   TELEGRAM_ALLOWED_IDS    comma-separated numeric Telegram user IDs allowed to command the bot
 
+Modes: `python telegram_bot.py` polls forever; `--once` handles what is waiting and exits.
 Only messages from allowed IDs are acted on; everyone else is ignored silently.
 """
 import json
@@ -116,13 +117,45 @@ def tg(method, **params):
         return json.loads(resp.read().decode())
 
 
-def run():
+def _check_env():
     allowed = {x.strip() for x in os.environ.get("TELEGRAM_ALLOWED_IDS", "").split(",") if x.strip()}
     if not allowed:
         sys.exit("TELEGRAM_ALLOWED_IDS is required (refusing to run open to everyone)")
     for var in ("TELEGRAM_BOT_TOKEN", "CLIENTWORK_API_KEY"):
         if not os.environ.get(var):
             sys.exit(f"{var} is required")
+    return allowed
+
+
+def process(upd, allowed):
+    msg = upd.get("message") or {}
+    sender = str((msg.get("from") or {}).get("id", ""))
+    if sender not in allowed or not msg.get("text"):
+        return  # silently ignore strangers
+    reply = handle_text(msg["text"])
+    if reply:
+        try:
+            tg("sendMessage", chat_id=msg["chat"]["id"], text=reply)
+        except (urllib.error.URLError, ValueError) as e:
+            log.warning("sendMessage failed: %s", e)
+
+
+def run_once():
+    """Handle everything waiting at Telegram, then exit (for scheduled runs, e.g. GitHub Actions).
+    Telegram keeps unread messages for 24h, so a late run loses nothing. Updates are confirmed
+    only after handling; a crash mid-way re-handles them, and moving a lead to Contacted twice is harmless."""
+    allowed = _check_env()
+    res = tg("getUpdates", timeout=0, limit=100, allowed_updates=["message"])
+    updates = res.get("result", [])
+    log.info("%d pending update(s)", len(updates))
+    for upd in updates:
+        process(upd, allowed)
+    if updates:
+        tg("getUpdates", timeout=0, limit=1, offset=updates[-1]["update_id"] + 1)
+
+
+def run():
+    allowed = _check_env()
     offset = None
     log.info("bot started; allowed ids: %d", len(allowed))
     while True:
@@ -134,18 +167,9 @@ def run():
             continue
         for upd in res.get("result", []):
             offset = upd["update_id"] + 1
-            msg = upd.get("message") or {}
-            sender = str((msg.get("from") or {}).get("id", ""))
-            if sender not in allowed or not msg.get("text"):
-                continue  # silently ignore strangers
-            reply = handle_text(msg["text"])
-            if reply:
-                try:
-                    tg("sendMessage", chat_id=msg["chat"]["id"], text=reply)
-                except (urllib.error.URLError, ValueError) as e:
-                    log.warning("sendMessage failed: %s", e)
+            process(upd, allowed)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run()
+    run_once() if "--once" in sys.argv else run()
